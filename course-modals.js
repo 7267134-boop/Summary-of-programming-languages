@@ -1,70 +1,82 @@
 /**
- * course-modals.js - שפות תכנות (20905)
- * מערכת מודאלים אוטונומית ב-Vanilla JS לניהול חוויית משתמש:
- * 1. מדריך כניסה ראשונה (Welcome Roadmap Modal) - מותאם אישית לפדגוגיה, לקטלוג שאלות המבחן ולמפת הלימוד של שפות תכנות.
- * 2. חלון שיתוף ומאגר הקורסים הראשי (Share Modal) - מופיע לגולשים חוזרים מעל 24 שעות וחוזר מדי 5 ימים בלבד.
- * 
- * הכל מנוהל בצורה פרטית ב-localStorage ללא מעקב חיצוני וללא שום שרת.
+ * ==============================================================================
+ * course-modals.js — מנוע ההדרכה והפצת הקורס
+ * שפות תכנות (EOPL) (20905) • האוניברסיטה הפתוחה
+ * ==============================================================================
+ * 1. חלון מדריך ומפת האתר (מוצג אוטומטית בכניסה ראשונה אי-פעם לעמוד הראשי בלבד)
+ * 2. חלון שיתוף ומאגר הקורסים (מוצג בעמוד הראשי בלבד החל מ-24 שעות לאחר כניסה ראשונה וכל 5 ימים)
+ * מנוהל במלואו באמצעות localStorage ללא איסוף מידע וללא שרת.
+ * ==============================================================================
  */
 
 (function () {
     'use strict';
 
+    if (window.__PROGLANG_MODALS_INITIALIZED__) return;
+    window.__PROGLANG_MODALS_INITIALIZED__ = true;
+
+    const COURSE_URL = 'https://summary-of-programming-languages.pages.dev/';
+    const PORTAL_URL = 'https://all-the-courses.pages.dev/';
+
     const STORAGE_KEYS = {
-        FIRST_SEEN: 'proglang_modal_first_seen_ts',
+        FIRST_VISIT: 'proglang_modal_first_seen_ts',
         WELCOME_SHOWN: 'proglang_welcome_modal_shown',
-        LAST_SHARE_POPUP: 'proglang_last_share_popup_ts',
-        SHARE_DISMISSED: 'proglang_share_modal_dismissed'
+        SHARE_LAST_SHOWN: 'proglang_last_share_popup_ts'
     };
 
-    const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
-    const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+    const FIVE_DAYS_MS = 5 * ONE_DAY_MS;
 
-        function isMainPage() {
+    let activeWelcomeEscHandler = null;
+    let activeShareEscHandler = null;
+
+    function isMainPage() {
         try {
-            const path = (window.location.pathname || '').toLowerCase().replace(/\\/g, '/');
-            const segments = path.split('/').filter(Boolean);
+            const pathname = (window.location.pathname || '').toLowerCase().replace(/\\/g, '/');
+            if (pathname === '' || pathname === '/' || pathname.endsWith('/')) return true;
+            const segments = pathname.split('/').filter(Boolean);
             if (segments.length === 0) return true;
             const lastSegment = segments[segments.length - 1];
-            return lastSegment === '' || lastSegment === 'index.html' || lastSegment === 'index';
+            return lastSegment === 'index.html' || lastSegment === 'index.htm' || lastSegment === 'index';
         } catch (e) {
-            return true;
+            return false;
         }
     }
 
-function injectStyles() {
+    function isStorageAvailable() {
+        try {
+            const testKey = '__proglang_ls_test__';
+            localStorage.setItem(testKey, '1');
+            localStorage.removeItem(testKey);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function injectStyles() {
         if (document.getElementById('proglang-modals-styles')) return;
 
         const styleEl = document.createElement('style');
         styleEl.id = 'proglang-modals-styles';
         styleEl.textContent = `
-            /* אנימציות כניסה ויציאה */
             @keyframes proglangFadeInBackdrop {
                 from { opacity: 0; }
                 to { opacity: 1; }
             }
             @keyframes proglangScaleInModal {
-                from { opacity: 0; transform: scale(0.93) translateY(18px); }
+                from { opacity: 0; transform: scale(0.94) translateY(16px); }
                 to { opacity: 1; transform: scale(1) translateY(0); }
-            }
-            @keyframes proglangPulseGlow {
-                0%, 100% { box-shadow: 0 0 20px rgba(5, 150, 105, 0.22); }
-                50% { box-shadow: 0 0 35px rgba(5, 150, 105, 0.35); }
-            }
-            @keyframes proglangRainbowSpin {
-                0% { transform: rotate(0deg); }
-                100% { transform: rotate(360deg); }
             }
             @keyframes proglangToastSlide {
                 from { opacity: 0; transform: translate(-50%, -20px); }
                 to { opacity: 1; transform: translate(-50%, 0); }
             }
 
-            /* מעטפת הרקע (Backdrop) */
             .proglang-backdrop {
                 position: fixed;
                 inset: 0;
-                background: rgba(15, 23, 42, 0.68);
+                background: rgba(15, 23, 42, 0.72);
                 backdrop-filter: blur(4px);
                 -webkit-backdrop-filter: blur(4px);
                 z-index: 99999;
@@ -81,37 +93,32 @@ function injectStyles() {
                 -webkit-font-smoothing: antialiased;
                 -moz-osx-font-smoothing: grayscale;
             }
-
             .proglang-backdrop * {
                 box-sizing: border-box;
             }
 
-            /* כרטיס המודאל - מותאם באופן מלא לפלטת הצבעים של הקורס */
             .proglang-modal-card {
                 position: relative;
                 width: 100%;
                 background: #ffffff;
+                color: #0f172a;
                 border: 1.5px solid #a7f3d0;
                 border-radius: 22px;
-                box-shadow: 0 20px 50px -10px rgba(15, 23, 42, 0.4), 0 0 25px rgba(5, 150, 105, 0.22);
+                box-shadow: 0 24px 54px -12px rgba(15, 23, 42, 0.42), 0 0 28px rgba(5, 150, 105, 0.22);
                 display: flex;
                 flex-direction: column;
                 max-height: 88vh;
                 opacity: 0;
-                animation: proglangScaleInModal 0.3s ease-out forwards;
+                animation: proglangScaleInModal 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
                 overflow: hidden;
-                transform: none !important;
             }
-
-            /* גדלים מותאמים */
             .proglang-modal-card.welcome-size {
                 max-width: 800px;
             }
             .proglang-modal-card.share-size {
-                max-width: 520px;
+                max-width: 560px;
             }
 
-            /* כפתור סגירה X */
             .proglang-close-btn {
                 position: absolute;
                 top: 14px;
@@ -122,7 +129,7 @@ function injectStyles() {
                 background: #f1f5f9;
                 border: 1px solid #cbd5e1;
                 color: #334155;
-                font-size: 18px;
+                font-size: 17px;
                 font-weight: 700;
                 line-height: 1;
                 cursor: pointer;
@@ -139,15 +146,13 @@ function injectStyles() {
                 transform: rotate(90deg);
             }
 
-            /* כותרת עליונה */
             .proglang-header {
-                padding: 22px 26px 14px 26px;
+                padding: 20px 26px 14px 56px;
                 border-bottom: 1px solid #a7f3d0;
                 background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 100%);
                 position: relative;
                 flex-shrink: 0;
             }
-
             .proglang-badge {
                 display: inline-flex;
                 align-items: center;
@@ -161,7 +166,6 @@ function injectStyles() {
                 border: 1px solid #a7f3d0;
                 margin-bottom: 8px;
             }
-
             .proglang-title {
                 margin: 0 0 4px 0;
                 font-size: 20px;
@@ -169,7 +173,6 @@ function injectStyles() {
                 color: #047857;
                 line-height: 1.3;
             }
-
             .proglang-subtitle {
                 margin: 0;
                 font-size: 13.5px;
@@ -177,7 +180,6 @@ function injectStyles() {
                 line-height: 1.45;
             }
 
-            /* גוף המודאל עם גלילה נעימה */
             .proglang-body {
                 padding: 18px 26px;
                 overflow-y: auto;
@@ -185,15 +187,13 @@ function injectStyles() {
                 flex-grow: 1;
             }
 
-            /* כרטיס מדריך ראשי מעוצב */
             .proglang-guide-card {
                 background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 100%);
                 border: 1px solid #a7f3d0;
                 border-radius: 14px;
                 padding: 14px 16px;
-                margin-bottom: 18px;
+                margin-bottom: 16px;
             }
-
             .proglang-guide-title {
                 font-size: 14.5px;
                 font-weight: 800;
@@ -203,7 +203,6 @@ function injectStyles() {
                 align-items: center;
                 gap: 8px;
             }
-
             .proglang-guide-text {
                 font-size: 13.5px;
                 color: #334155;
@@ -211,14 +210,12 @@ function injectStyles() {
                 margin: 0;
             }
 
-            /* רשימת האקורדיונים - פריטים סגורים במבנה מעטפה ("תיבת מכתב") */
             .proglang-acc-container {
                 display: flex;
                 flex-direction: column;
                 gap: 10px;
-                margin-bottom: 12px;
+                margin-bottom: 10px;
             }
-
             .proglang-acc-item {
                 border: 1.5px solid #e2e8f0;
                 background: #ffffff;
@@ -230,15 +227,13 @@ function injectStyles() {
             .proglang-acc-item:hover {
                 border-color: #a7f3d0;
                 background: #ecfdf5;
-                box-shadow: 0 4px 14px rgba(5, 150, 105, 0.22);
+                box-shadow: 0 4px 14px rgba(5, 150, 105, 0.16);
             }
             .proglang-acc-item.open {
                 border-color: #059669;
-                box-shadow: 0 4px 18px rgba(5, 150, 105, 0.22);
+                box-shadow: 0 4px 18px rgba(5, 150, 105, 0.18);
                 background: #ffffff;
             }
-
-            /* כפתור כותרת אקורדיון */
             .proglang-acc-header {
                 width: 100%;
                 background: none;
@@ -251,9 +246,7 @@ function injectStyles() {
                 text-align: right;
                 gap: 12px;
                 font-family: inherit;
-                transition: background-color 0.15s ease;
             }
-
             .proglang-acc-header-left {
                 display: flex;
                 align-items: center;
@@ -261,7 +254,6 @@ function injectStyles() {
                 flex: 1;
                 min-width: 0;
             }
-
             .proglang-acc-icon {
                 font-size: 20px;
                 width: 38px;
@@ -274,12 +266,10 @@ function injectStyles() {
                 justify-content: center;
                 flex-shrink: 0;
             }
-
             .proglang-acc-header-text {
                 flex: 1;
                 min-width: 0;
             }
-
             .proglang-acc-name {
                 font-size: 14.5px;
                 font-weight: 800;
@@ -290,7 +280,6 @@ function injectStyles() {
             .proglang-acc-item.open .proglang-acc-name {
                 color: #047857;
             }
-
             .proglang-acc-snippet {
                 font-size: 12.5px;
                 color: #64748b;
@@ -299,7 +288,6 @@ function injectStyles() {
                 overflow: hidden;
                 text-overflow: ellipsis;
             }
-
             .proglang-acc-chevron {
                 font-size: 12px;
                 color: #94a3b8;
@@ -318,7 +306,6 @@ function injectStyles() {
                 background: #ecfdf5;
             }
 
-            /* תוכן אקורדיון מורחב */
             .proglang-acc-content {
                 display: none;
                 padding: 0 18px 16px 18px;
@@ -327,7 +314,6 @@ function injectStyles() {
             .proglang-acc-item.open .proglang-acc-content {
                 display: block;
             }
-
             .proglang-acc-desc {
                 font-size: 13.5px;
                 color: #0f172a;
@@ -335,14 +321,21 @@ function injectStyles() {
                 padding-top: 12px;
                 border-top: 1px dashed #a7f3d0;
             }
-
+            .proglang-acc-desc code {
+                background: #f1f5f9;
+                padding: 1px 5px;
+                border-radius: 5px;
+                font-size: 12px;
+                color: #0f172a;
+                direction: ltr;
+                unicode-bidi: isolate;
+            }
             .proglang-acc-tags {
                 display: flex;
                 flex-wrap: wrap;
                 gap: 6px;
                 margin: 12px 0 8px 0;
             }
-
             .proglang-tag {
                 font-size: 11.5px;
                 font-weight: 700;
@@ -352,7 +345,6 @@ function injectStyles() {
                 padding: 2px 10px;
                 border-radius: 9999px;
             }
-
             .proglang-acc-action-btn {
                 display: inline-flex;
                 align-items: center;
@@ -361,8 +353,8 @@ function injectStyles() {
                 font-weight: 800;
                 color: #ffffff;
                 background: #059669;
-                padding: 6px 14px;
-                border-radius: 8px;
+                padding: 7px 14px;
+                border-radius: 9px;
                 text-decoration: none;
                 margin-top: 6px;
                 transition: background 0.15s ease, transform 0.15s ease;
@@ -372,7 +364,6 @@ function injectStyles() {
                 transform: translateX(-2px);
             }
 
-            /* חלק תחתון (Footer) */
             .proglang-footer {
                 padding: 14px 26px;
                 border-top: 1px solid #e2e8f0;
@@ -384,22 +375,19 @@ function injectStyles() {
                 flex-wrap: wrap;
                 flex-shrink: 0;
             }
-
             .proglang-footer-notice {
                 font-size: 12.5px;
                 color: #475569;
                 font-weight: 600;
                 line-height: 1.45;
                 flex: 1;
-                min-width: 220px;
+                min-width: 200px;
             }
-
             .proglang-btn-row {
                 display: flex;
                 gap: 8px;
                 align-items: center;
             }
-
             .proglang-btn-primary {
                 background: #059669;
                 color: #ffffff;
@@ -411,14 +399,15 @@ function injectStyles() {
                 cursor: pointer;
                 display: inline-flex;
                 align-items: center;
+                justify-content: center;
                 gap: 6px;
+                text-decoration: none;
                 transition: background 0.15s ease, transform 0.15s ease;
             }
             .proglang-btn-primary:hover {
                 background: #047857;
                 transform: translateY(-1px);
             }
-
             .proglang-btn-secondary {
                 background: #ffffff;
                 border: 1.5px solid #cbd5e1;
@@ -430,39 +419,66 @@ function injectStyles() {
                 cursor: pointer;
                 display: inline-flex;
                 align-items: center;
+                justify-content: center;
                 gap: 6px;
+                text-decoration: none;
                 transition: all 0.15s ease;
             }
             .proglang-btn-secondary:hover {
                 background: #f1f5f9;
                 border-color: #94a3b8;
             }
-
             .proglang-btn-success {
                 background: #10b981 !important;
                 border-color: #10b981 !important;
                 color: #ffffff !important;
             }
 
-            /* כרטיס שיתוף מיוחד */
-            .proglang-share-hub-card {
-                display: flex;
-                align-items: center;
-                gap: 14px;
-                padding: 14px 16px;
+            .proglang-share-box {
                 background: #ecfdf5;
                 border: 1.5px solid #a7f3d0;
                 border-radius: 14px;
-                text-decoration: none;
-                margin-top: 14px;
-                transition: transform 0.2s ease, box-shadow 0.2s ease;
+                padding: 14px 16px;
+                margin-bottom: 14px;
             }
-            .proglang-share-hub-card:hover {
-                transform: translateY(-2px);
-                box-shadow: 0 6px 18px rgba(5, 150, 105, 0.22);
+            .proglang-share-text {
+                margin: 0;
+                font-size: 13.5px;
+                color: #1e293b;
+                line-height: 1.6;
+                font-weight: 600;
+            }
+            .proglang-share-hub-card {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 14px;
+                padding: 14px 16px;
+                background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%);
+                border: 1.5px solid #bbf7d0;
+                border-radius: 14px;
+                flex-wrap: wrap;
+            }
+            .proglang-hub-btn {
+                padding: 8px 16px;
+                background: #16a34a;
+                color: #ffffff;
+                text-decoration: none;
+                border-radius: 10px;
+                font-weight: 800;
+                font-size: 13px;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                box-shadow: 0 4px 12px rgba(22, 163, 74, 0.25);
+                white-space: nowrap;
+                transition: background 0.15s ease, transform 0.15s ease;
+            }
+            .proglang-hub-btn:hover {
+                background: #15803d;
+                transform: translateY(-1px);
             }
 
-            /* הודעת טוסט (Toast) */
             .proglang-toast {
                 position: fixed;
                 top: 24px;
@@ -470,10 +486,10 @@ function injectStyles() {
                 transform: translateX(-50%);
                 background: #0f172a;
                 color: #ffffff;
-                padding: 12px 24px;
+                padding: 11px 22px;
                 border-radius: 9999px;
-                font-size: 14px;
-                font-weight: 600;
+                font-size: 13.5px;
+                font-weight: 700;
                 display: flex;
                 align-items: center;
                 gap: 8px;
@@ -483,19 +499,18 @@ function injectStyles() {
                 animation: proglangToastSlide 0.3s cubic-bezier(0.16, 1, 0.3, 1);
             }
 
-            /* רספונסיביות למובייל */
             @media (max-width: 640px) {
                 .proglang-header {
-                    padding: 20px 20px 14px 20px;
+                    padding: 18px 18px 12px 52px;
                 }
                 .proglang-title {
-                    font-size: 18px;
+                    font-size: 17.5px;
                 }
                 .proglang-body {
-                    padding: 16px 18px;
+                    padding: 14px 16px;
                 }
                 .proglang-footer {
-                    padding: 14px 18px 18px 18px;
+                    padding: 12px 16px 16px 16px;
                 }
                 .proglang-btn-row {
                     flex-direction: column;
@@ -509,45 +524,42 @@ function injectStyles() {
         document.head.appendChild(styleEl);
     }
 
-    function showToast(message, emoji = '✓') {
+    function showToast(message, emoji) {
         const existing = document.querySelector('.proglang-toast');
         if (existing) existing.remove();
 
         const toast = document.createElement('div');
-        toast.className = 'proglang-toast';
-        toast.innerHTML = `<span>${emoji}</span> <span>${message}</span>`;
+        toast.className = 'proglang-toast no-invert';
+        toast.innerHTML = `<span>${emoji || '✅'}</span><span>${message}</span>`;
         document.body.appendChild(toast);
 
         setTimeout(() => {
             toast.style.opacity = '0';
-            toast.style.transition = 'opacity 0.3s ease';
-            setTimeout(() => toast.remove(), 300);
-        }, 3200);
+            toast.style.transition = 'opacity 0.25s ease';
+            setTimeout(() => toast.remove(), 260);
+        }, 3000);
     }
 
     function copyCourseLink(btnElement) {
-        // קישור ישיר לדף הראשי של האתר - נטו קישור בלבד ללא טקסט נלווה
-        const baseUrl = 'https://summary-of-programming-languages.pages.dev/';
-
         const handleSuccess = () => {
-            showToast('הקישור הועתק ללוח: ' + baseUrl, '📋');
+            showToast('הקישור הועתק ללוח: ' + COURSE_URL, '📋');
             if (btnElement) {
                 const origHtml = btnElement.innerHTML;
                 btnElement.classList.add('proglang-btn-success');
-                btnElement.innerHTML = `<span>✓</span> <span>הקישור הועתק!</span>`;
+                btnElement.innerHTML = '<span>✓</span><span>הקישור הועתק!</span>';
                 setTimeout(() => {
                     btnElement.classList.remove('proglang-btn-success');
                     btnElement.innerHTML = origHtml;
-                }, 2500);
+                }, 2200);
             }
         };
 
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(baseUrl).then(handleSuccess).catch(() => {
-                fallbackCopy(baseUrl, handleSuccess);
+            navigator.clipboard.writeText(COURSE_URL).then(handleSuccess).catch(() => {
+                fallbackCopy(COURSE_URL, handleSuccess);
             });
         } else {
-            fallbackCopy(baseUrl, handleSuccess);
+            fallbackCopy(COURSE_URL, handleSuccess);
         }
     }
 
@@ -564,23 +576,38 @@ function injectStyles() {
             document.execCommand('copy');
             if (callback) callback();
         } catch (e) {
-            alert('העתק את הקישור מטה:\n\n' + text);
+            showToast('הקישור הישיר: ' + text, '🔗');
         }
         document.body.removeChild(textArea);
+    }
+
+    function removeWelcomeModal() {
+        if (activeWelcomeEscHandler) {
+            document.removeEventListener('keydown', activeWelcomeEscHandler);
+            activeWelcomeEscHandler = null;
+        }
+        const existing = document.getElementById('proglang-welcome-backdrop');
+        if (existing) existing.remove();
+    }
+
+    function removeShareModal() {
+        if (activeShareEscHandler) {
+            document.removeEventListener('keydown', activeShareEscHandler);
+            activeShareEscHandler = null;
+        }
+        const existing = document.getElementById('proglang-share-backdrop');
+        if (existing) existing.remove();
     }
 
     function createWelcomeModal() {
         try { localStorage.setItem(STORAGE_KEYS.WELCOME_SHOWN, 'true'); } catch (e) {}
 
         injectStyles();
-
-        // הסרת מודאל קיים אם פתוח
-        const existing = document.getElementById('proglang-welcome-backdrop');
-        if (existing) existing.remove();
+        removeWelcomeModal();
 
         const backdrop = document.createElement('div');
         backdrop.id = 'proglang-welcome-backdrop';
-        backdrop.className = 'proglang-backdrop';
+        backdrop.className = 'proglang-backdrop no-invert';
 
         backdrop.innerHTML = `
             <div class="proglang-modal-card welcome-size" role="dialog" aria-modal="true" aria-labelledby="proglang-welcome-title">
@@ -588,218 +615,202 @@ function injectStyles() {
 
                 <div class="proglang-header">
                     <div class="proglang-badge">
-                        <span>🧭</span>
+                        <span>λ</span>
                         <span>מדריך התמצאות ולמידה בקורס</span>
                     </div>
                     <h2 class="proglang-title" id="proglang-welcome-title">שפות תכנות (EOPL) (20905)</h2>
-                    <p class="proglang-subtitle">הסבר על מבנה האתר, מצבי הלימוד ביחידות, תרגול השאלות ומאגרי הבחינות</p>
+                    <p class="proglang-subtitle">מפת האתר העדכנית: פרקי הלימוד, סימולציות אינטראקטיביות, תרגול ומאגרי בחינות</p>
                 </div>
 
                 <div class="proglang-body">
                     <div class="proglang-guide-card">
                         <div class="proglang-guide-title">
-                            <span>💡</span>
-                            <span>איך ללמוד ולהצליח בקורס</span>
+                            <span>🧭</span>
+                            <span>ברוכים הבאים! איך מפיקים את המקסימום מהאתר:</span>
                         </div>
                         <p class="proglang-guide-text">
-                            כל הסעיפים מטה מוצגים כתיבות מכתב סגורות ומסודרות. לחצו על כל סעיף כדי לפתוח אותו ולקבל פירוט מלא על אופן הפעולה, הכלים והיתרונות המובנים בו:
+                            כל אחד מ-5 הכלים והמרכזים מטה סגור ומסודר לנוחיותכם. לחצו על כל סעיף כדי לפתוח פירוט מלא ולקפוץ ישר לחלק הרלוונטי באתר:
                         </p>
                     </div>
 
                     <div class="proglang-acc-container">
-                        <!-- פריט 1: פרקי הלימוד (סגור בהתחלה) -->
+                        <!-- פריט 1 (סגור בהתחלה) -->
                         <div class="proglang-acc-item" id="proglang-acc-1">
                             <button type="button" class="proglang-acc-header" onclick="window.__proglangToggleAcc(1)">
                                 <div class="proglang-acc-header-left">
                                     <div class="proglang-acc-icon">📚</div>
                                     <div class="proglang-acc-header-text">
-                                        <div class="proglang-acc-name">1. פרקי הלימוד ואופן הלמידה המובנה</div>
-                                        <div class="proglang-acc-snippet">כיסוי מלא של סילבוס הקורס, מצבי תצוגה מותאמים ושאלות הכוונה עצמית</div>
+                                        <div class="proglang-acc-name">1. 4 כרכי הלימוד המרכזיים והקריאה ברצף</div>
+                                        <div class="proglang-acc-snippet">4 כרכים לפי ממ"נים 11–16 (Scheme, התפתחות השפות, זיכרון וטיפוסים) + קריאה ברצף</div>
                                     </div>
                                 </div>
                                 <div class="proglang-acc-chevron">▼</div>
                             </button>
                             <div class="proglang-acc-content">
                                 <div class="proglang-acc-desc">
-                                    כרכי EOPL (כרכים 1–5: רקורסיה תחבירית ב-Scheme, מבני סביבות Environments, מפרשים, העברת פרמטרים, המרת המשכים CPS, ומערכות טיפוסים). כולל דף קריאה רציפה continuous.html לחיפוש מהיר.
-                                    
-                                <div style="background: #ecfdf5; border: 1.5px solid #a7f3d0; border-radius: 12px; padding: 12px 14px; margin: 10px 0;">
-                                    <strong style="color: #047857; font-size: 14px; display: block; margin-bottom: 6px;">📑 מבנה הלימוד המודולרי:</strong>
-                                    <p style="margin: 0 0 8px 0; font-size: 13px; line-height: 1.55; color: #334155;">
-                                        הפרקים בנויים בלמידה מודולרית הדרגתית: מעבר מתפיסה עיונית, דרך פירוק מנגנונים ותרשימי זרימה, ועד תרגול מעשי של שאלות מבחן מוטמעות בכל נושא.
-                                    </p>
-                                </div>
+                                    כיסוי מסודר של הקורס לפי <strong>4 כרכי הלימוד</strong> (ממ"נים 11–16):
+                <ul style="margin: 6px 0; padding-right: 18px; line-height: 1.6; font-size: 12.5px; color: #1e293b;">
+                    <li><strong>כרך 1 (1.html — ממ"נים 11–12):</strong> יסודות וכלים — Scheme, רקורסיה, <code>define-datatype</code>, <code>cases</code> ו-ADT.</li>
+                    <li><strong>כרך 2 (2.html — ממ"נים 13–14):</strong> התפתחות השפות — LET, PROC, LETREC ומבני סביבות (Environments).</li>
+                    <li><strong>כרך 3 (3.html — ממ"ן 15):</strong> ניהול זיכרון ומצב — EXPLICIT-REFS, IMPLICIT-REFS, MUTABLE-PAIRS והעברת פרמטרים.</li>
+                    <li><strong>כרך 4 (4.html — ממ"ן 16):</strong> נושאים מתקדמים וטיפוסים — שפות CHECKED ו-INFERRED ואלגוריתם הסקת טיפוסים.</li>
+                    <li><strong>📖 קריאה ברצף (<a href="continuous.html" style="color: #059669; font-weight: 700; text-decoration: underline;">continuous.html</a>):</strong> איחוד כל 4 הכרכים בעמוד אחד לחיפוש מהיר ב-Ctrl+F.</li>
+                </ul>
                                 </div>
                                 <div class="proglang-acc-tags">
-                                    <span class="proglang-tag">כיסוי מלא של הסילבוס</span>
-                                    <span class="proglang-tag">מצבי תצוגה מובנים</span>
-                                    <span class="proglang-tag">שאלות הכוונה עצמית ❓</span>
+                                    <span class="proglang-tag">4 כרכי לימוד</span>
+                                    <span class="proglang-tag">ממ"נים 11–16</span>
+                                    <span class="proglang-tag">קריאה ברצף Ctrl+F</span>
                                 </div>
                                 <a href="1.html" class="proglang-acc-action-btn">
-                                    <span>כניסה לכרך 1: תחביר וסמנטיקה</span>
+                                    <span>כניסה לכרך 1: יסודות וכלים ב-Scheme</span>
                                     <span>←</span>
                                 </a>
                             </div>
                         </div>
 
-                        <!-- פריט 2: הסימולציות והעזרים הגרפיים (סגור בהתחלה) -->
+                        <!-- פריט 2 (סגור בהתחלה) -->
                         <div class="proglang-acc-item" id="proglang-acc-2">
                             <button type="button" class="proglang-acc-header" onclick="window.__proglangToggleAcc(2)">
                                 <div class="proglang-acc-header-left">
-                                    <div class="proglang-acc-icon">🌊</div>
+                                    <div class="proglang-acc-icon">🧭</div>
                                     <div class="proglang-acc-header-text">
-                                        <div class="proglang-acc-name">2. הסימולציות והעזרים הגרפיים — מה לומדים מהם ואיך לתפעל</div>
-                                        <div class="proglang-acc-snippet">המחשת מנגנונים דינמיים, חקירת פרמטרים ומקרי קצה בזמן אמת במקום שינון יבש</div>
+                                        <div class="proglang-acc-name">2. מערכת ההכנה לבחינה 2.0 ושיטות פתרון (Algorithms)</div>
+                                        <div class="proglang-acc-snippet">מדריך הכנה לבחינה (5.html), מבנה שאלות Q1/Q2/Q3 ומדריך שיטות פעולה כלליות</div>
                                     </div>
                                 </div>
                                 <div class="proglang-acc-chevron">▼</div>
                             </button>
                             <div class="proglang-acc-content">
                                 <div class="proglang-acc-desc">
-                                    העזרים הוויזואליים והמעבדות האינטראקטיביות שזורים ישירות בתוך פרקי הלימוד:
-                                    <ul style="margin: 6px 0; padding-right: 20px; line-height: 1.65; font-size: 13.5px; color: #1e293b;">
-                                        <li><strong>🎯 מה הערך הפדגוגי שלהם:</strong> הסימולציות נועדו להמחיש את המנגנונים הדינמיים (התנהגות תהליכים, תנועת נתונים, פעולת אלגוריתמים, שינויים במרחב וגבולות) שקשה לתפוס מטקסט סטטי בלבד.</li>
-                                        <li><strong>💡 איך ללמוד מהם נכון:</strong> אל תסתפקו בהתבוננות פסיבית! שנו ערכים בסליידרים, הזינו קלטים שונים, הריצו תהליכים צעד-אחר-צעד, ובדקו מקרי קצה כדי לראות את התגובה בזמן אמת.</li>
-                                        <li><strong>🔍 בקורס זה:</strong> מעקב אינטראקטיבי אחר עצי סביבות (Ribcage/Extended Env), מעקב שלב-אחר-שלב אחרי שרשרת Continuations ב-CPS, ותרשימי Unification במערכות טיפוסים.</li>
-                                    </ul>
+                                    הכוונה פרקטית לדרך שבה ניגשים לשאלות הבחינה בקורס:
+                <ul style="margin: 6px 0; padding-right: 18px; line-height: 1.6; font-size: 12.5px; color: #1e293b;">
+                    <li><strong>🚀 פורטל הכנה לבחינה (<a href="5.html" style="color: #059669; font-weight: 700; text-decoration: underline;">5.html</a>):</strong> מדריך "מאיפה מתחילים", היכרות עם מבנה הבחינה והגישה לכל סוג שאלה (Q1, Q2, Q3).</li>
+                    <li><strong>🧩 אלגוריתמים לפתרון (<a href="general_algorithms.html" style="color: #059669; font-weight: 700; text-decoration: underline;">general_algorithms.html</a>):</strong> שיטות פעולה מובנות צעד-אחר-צעד לכתיבת הרחבות במפרש, הוספת ביטויים, חוקי טיפוסים והעברת פרמטרים.</li>
+                </ul>
                                 </div>
                                 <div class="proglang-acc-tags">
-                                    <span class="proglang-tag">המחשה ויזואלית חיה</span>
-                                    <span class="proglang-tag">שינוי פרמטרים ומקרי קצה</span>
-                                    <span class="proglang-tag">הבנה אינטואיטיבית עמוקה</span>
+                                    <span class="proglang-tag">הכנה לבחינה 2.0</span>
+                                    <span class="proglang-tag">מבנה Q1 / Q2 / Q3</span>
+                                    <span class="proglang-tag">שיטות פעולה מובנות</span>
                                 </div>
-                                <a href="1.html" class="proglang-acc-action-btn">
-                                    <span>למעבדות בפרק הראשון</span>
+                                <a href="5.html" class="proglang-acc-action-btn">
+                                    <span>לפורטל ההכנה לבחינה</span>
                                     <span>←</span>
                                 </a>
                             </div>
                         </div>
 
-                        <!-- פריט 3: תרגול שאלות ומצבי התשובה (סגור בהתחלה) -->
+                        <!-- פריט 3 (סגור בהתחלה) -->
                         <div class="proglang-acc-item" id="proglang-acc-3">
                             <button type="button" class="proglang-acc-header" onclick="window.__proglangToggleAcc(3)">
                                 <div class="proglang-acc-header-left">
                                     <div class="proglang-acc-icon">🎯</div>
                                     <div class="proglang-acc-header-text">
-                                        <div class="proglang-acc-name">3. תרגול שאלות, מצבי הפתרון וניתוח מסיחים</div>
-                                        <div class="proglang-acc-snippet">שאלות הכוונה ❓ בפרקים, דרגות פתרון מדורגות (רמז, שלד, פתרון מלא) ופירוק מלכודות</div>
+                                        <div class="proglang-acc-name">3. פתרונות מבחנים משנים קודמות (2020–2026)</div>
+                                        <div class="proglang-acc-snippet">מעל 34 שאלות מבחן פתורות שלב-אחר-שלב במעקבי קוד אינטראקטיביים (Q1/Q2/Q3)</div>
                                     </div>
                                 </div>
                                 <div class="proglang-acc-chevron">▼</div>
                             </button>
                             <div class="proglang-acc-content">
                                 <div class="proglang-acc-desc">
-                                    המערכת מעודדת תרגול אקטיבי ולא רק קריאה פסיבית:
-                                    <ul style="margin: 6px 0; padding-right: 20px; line-height: 1.65; font-size: 13.5px; color: #1e293b;">
-                                        <li><strong>❓ שאלות הכוונה (Active Recall):</strong> לצד תת-סעיפים מוטמע כפתור ❓. לפני שאתם קוראים את ההסבר או הפתרון, לחצו עליו ונסו לנסח את התשובה בעצמכם כדי לוודא שאתם מסוגלים לשחזר את החומר לבד.</li>
-                                        <li><strong>🎚️ מצבי התשובה והפתרון בשאלות:</strong>
-                                            <div style="margin-top: 4px; padding: 6px 12px; background: #ecfdf5; border: 1.5px solid #a7f3d0; border-radius: 8px; font-size: 12.5px; line-height: 1.6;">
-                                                • <strong>רמז (Hint):</strong> כיוון מחשבה ראשוני להתמודדות עצמאית מבלי לחשוף את התשובה.<br>
-                                                • <strong>שלד פתרון (Solution Outline):</strong> ראשי הפרקים ושלבי העבודה המרכזיים של התשובה.<br>
-                                                • <strong>פתרון מלא ומנומק (Full Solution):</strong> פתרון פורמלי ומלא שלב-אחר-שלב ברמת בחינה.
-                                            </div>
-                                        </li>
-                                        <li><strong>🧠 ניתוח מסיחים מעמיק:</strong> בשאלות רב-ברירה, המערכת מפרקת עבורכם כל אחד מהמסיחים השגויים: למה הוא נראה מפתה, איזו טעות חישוב או הנחה מוטעית הובילה אליו, ואיך להיזהר מהמלכודת של כותבי הבחינה.</li>
-                                        
-                                    </ul>
+                                    תרגול ישיר על שאלות אמיתיות מבחינות עבר של האוניברסיטה הפתוחה:
+                <ul style="margin: 6px 0; padding-right: 18px; line-height: 1.6; font-size: 12.5px; color: #1e293b;">
+                    <li><strong>📑 מאגר פתרונות 2020–2026:</strong> מעל 34 דפי שאלות בחינה פתורות (Q1, Q2, Q3) הזמינים ישירות מתוך <a href="5.html" style="color: #059669; font-weight: 700; text-decoration: underline;">דף ההכנה לבחינה (5.html)</a> — בחלוקה לפי מועדי בחינה וגם לפי מספר שאלה.</li>
+                    <li><strong>🔍 פתרון צעד-אחר-צעד:</strong> הצגת שינויי הדקדוק, הסביבה והמפרש לכל שלב בפתרון, ובנוסף קישור לתיקיית החומרים ב-Mega מדף הבית.</li>
+                </ul>
                                 </div>
                                 <div class="proglang-acc-tags">
-                                    <span class="proglang-tag">שאלות הכוונה ❓</span>
-                                    <span class="proglang-tag">רמז / שלד / פתרון מלא</span>
-                                    <span class="proglang-tag">ניתוח מעמיק לכל מסיח</span>
+                                    <span class="proglang-tag">34+ שאלות פתורות</span>
+                                    <span class="proglang-tag">2020–2026</span>
+                                    <span class="proglang-tag">מיון לפי שאלה ומועד</span>
                                 </div>
-                                <a href="1.html" class="proglang-acc-action-btn">
-                                    <span>לתרגול בפרקים</span>
+                                <a href="5.html" class="proglang-acc-action-btn">
+                                    <span>למאגר פתרונות המבחנים</span>
                                     <span>←</span>
                                 </a>
                             </div>
                         </div>
 
-                        <!-- פריט 4: מאגר הבחינות והדרייב (סגור בהתחלה) -->
+                        <!-- פריט 4 (סגור בהתחלה) -->
                         <div class="proglang-acc-item" id="proglang-acc-4">
                             <button type="button" class="proglang-acc-header" onclick="window.__proglangToggleAcc(4)">
                                 <div class="proglang-acc-header-left">
-                                    <div class="proglang-acc-icon">📑</div>
+                                    <div class="proglang-acc-icon">🧰</div>
                                     <div class="proglang-acc-header-text">
-                                        <div class="proglang-acc-name">4. מאגר הבחינות, קובצי המקור ב-Google Drive ומחברות (91–100)</div>
-                                        <div class="proglang-acc-snippet">עשרות בחינות משוחזרות, קישורים לטפסי מקור בדרייב, פתרונות רשמיים והשוואה למחברות שקיבלו 100</div>
+                                        <div class="proglang-acc-name">4. מילון הפונקציות ומאגרי קטעי הקוד לבחינה (חומר פתוח)</div>
+                                        <div class="proglang-acc-snippet">כלים לשליפה מהירה בבחינה עם חומר פתוח: מילון הפונקציות, קטעי EOPL וקטעי המדריך</div>
                                     </div>
                                 </div>
                                 <div class="proglang-acc-chevron">▼</div>
                             </button>
                             <div class="proglang-acc-content">
                                 <div class="proglang-acc-desc">
-                                    הכנה מעשית ממוקדת לבחינת הגמר של האוניברסיטה הפתוחה:
-                                    <ul style="margin: 6px 0; padding-right: 20px; line-height: 1.65; font-size: 13.5px; color: #1e293b;">
-                                        <li><strong>📁 מה כולל מאגר ה-Google Drive:</strong>
-                                            <div style="margin-top: 4px; padding: 6px 12px; background: #ecfdf5; border: 1.5px solid #a7f3d0; border-radius: 8px; font-size: 12.5px; line-height: 1.6;">
-                                                • <strong>טפסי בחינה סרוקים מקוריים</strong> של האוניברסיטה הפתוחה ממועדי א', ב' ומיוחדים.<br>
-                                                • <strong>פתרונות רשמיים</strong> מלאים ומפורטים.<br>
-                                                • <strong>מחברות בחינה אמיתיות של סטודנטים שקיבלו ציונים 91–100:</strong> מאפשר להשוות את דרך הכתיבה, הפירוט והנימוק שלכם לכתיבה שקיבלה ניקוד מלא במבחן.
-                                            </div>
-                                        </li>
-                                        <li><strong>🎯 מצב מיקוד לבחינה:</strong> בדפי המבחנים ניתן להפעיל מצב מיקוד (קיפול תפריטים והסחות דעת) ולתרגל עם שעון עצר כדי להתרגל לזמני הבחינה האמיתיים.</li>
-                                    </ul>
+                                    שלושה מאגרי עזר מרכזיים המותאמים לעבודה מהירה בזמן תרגול והבחינה:
+                <ul style="margin: 6px 0; padding-right: 18px; line-height: 1.6; font-size: 12.5px; color: #1e293b;">
+                    <li><strong>📖 <a href="functions_dictionary.html" style="color: #059669; font-weight: 700; text-decoration: underline;">מילון הפונקציות המקיף (functions_dictionary.html)</a>:</strong> הסבר, חתימה ודוגמאות לפונקציות ולמבנים המרכזיים בקורס.</li>
+                    <li><strong>💻 <a href="eopl_snippets_full.html" style="color: #059669; font-weight: 700; text-decoration: underline;">מאגר קטעי הקוד המלא מ-EOPL (eopl_snippets_full.html)</a>:</strong> גישה נוחה למימושי השפות והמפרשים מתוך הספר.</li>
+                    <li><strong>📑 <a href="guide_snippets_full.html" style="color: #059669; font-weight: 700; text-decoration: underline;">מאגר קטעי קוד מהמדריך (guide_snippets_full.html)</a>:</strong> תבניות קוד מרכזיות וקטעים שימושיים מתוך מדריך הלמידה.</li>
+                </ul>
                                 </div>
                                 <div class="proglang-acc-tags">
-                                    <span class="proglang-tag">עשרות בחינות</span>
-                                    <span class="proglang-tag">קובצי מקור ב-Google Drive</span>
-                                    <span class="proglang-tag">מחברות מצטיינים (91–100)</span>
-                                    <span class="proglang-tag">מצב מיקוד וטיימר</span>
+                                    <span class="proglang-tag">מילון פונקציות</span>
+                                    <span class="proglang-tag">קטעי EOPL</span>
+                                    <span class="proglang-tag">קטעי המדריך</span>
                                 </div>
-                                <a href="index.html#exams" class="proglang-acc-action-btn">
-                                    <span>קטלוג שאלות עבר ממוין Q1/Q2/Q3 וארכיון הדרייב</span>
+                                <a href="functions_dictionary.html" class="proglang-acc-action-btn">
+                                    <span>למילון הפונקציות המקיף</span>
                                     <span>←</span>
                                 </a>
                             </div>
                         </div>
 
-                        <!-- פריט 5: חומרי הסיכום והעזרים המשלימים (סגור בהתחלה) -->
+                        <!-- פריט 5 (סגור בהתחלה) -->
                         <div class="proglang-acc-item" id="proglang-acc-5">
                             <button type="button" class="proglang-acc-header" onclick="window.__proglangToggleAcc(5)">
                                 <div class="proglang-acc-header-left">
                                     <div class="proglang-acc-icon">📝</div>
                                     <div class="proglang-acc-header-text">
-                                        <div class="proglang-acc-name">5. חומרי הסיכום והעזרים המשלימים</div>
-                                        <div class="proglang-acc-snippet">מחברת סיכום מקיפה עם מרקרים פסטליים וטבלאות השוואה לחזרה מהירה לפני המבחן</div>
+                                        <div class="proglang-acc-name">5. סיכום EOPL המלא ועוזר AI מובנה</div>
+                                        <div class="proglang-acc-snippet">סיכום מלא של 4 שערי הקורס בסגנון מחברת עם מרקרים + עוזר AI זמין בכל עמוד</div>
                                     </div>
                                 </div>
                                 <div class="proglang-acc-chevron">▼</div>
                             </button>
                             <div class="proglang-acc-content">
                                 <div class="proglang-acc-desc">
-                                    כלי עיון וחזרה מרוכזת לשלבי הסיום של הלמידה:
-                                    <ul style="margin: 6px 0; padding-right: 20px; line-height: 1.65; font-size: 13.5px; color: #1e293b;">
-                                        <li><strong>📝 סיכום הקורס המקיף:</strong> זמין בדף <a href="eopl_complete_summary.html" style="color: #059669; font-weight: bold; text-decoration: underline;">סיכום EOPL המלא ומילון הפונקציות</a> — מחברת סיכום דיגיטלית מסודרת עם הדגשות צבעוניות וטבלאות השוואה מהירות.</li>
-                                    <li><strong>📖 מצב קריאה ברצף של כל הכרכים:</strong> זמין בדף <a href="continuous.html" style="color: #059669; font-weight: bold; text-decoration: underline;">continuous.html</a> — קריאה שוטפת של כל הכרכים בדף אחד וחיפוש מהיר ב-Ctrl+F.</li>
-                                    </ul>
+                                    כלי החזרה והתמיכה המסכמים באתר:
+                <ul style="margin: 6px 0; padding-right: 18px; line-height: 1.6; font-size: 12.5px; color: #1e293b;">
+                    <li><strong>📝 <a href="eopl_complete_summary.html" style="color: #059669; font-weight: 700; text-decoration: underline;">סיכום EOPL המלא (eopl_complete_summary.html)</a>:</strong> ריכוז כל 4 שערי הקורס (יסודות Scheme, אבולוציית המפרשים, זיכרון והעברת פרמטרים, ומערכות טיפוסים) בעיצוב מחברת עם מרקרים.</li>
+                    <li><strong>🤖 עוזר AI מובנה:</strong> פועל בכל עמודי הקורס ועונה על שאלות על קוד Scheme, הרחבת מפרשים והסקת טיפוסים.</li>
+                </ul>
                                 </div>
                                 <div class="proglang-acc-tags">
-                                    <span class="proglang-tag">סיכום מקיף ומסודר</span>
-                                    <span class="proglang-tag">מרקרים פסטליים</span>
-                                    <span class="proglang-tag">טבלאות השוואה מהירות</span>
+                                    <span class="proglang-tag">סיכום EOPL מלא</span>
+                                    <span class="proglang-tag">4 שערי הקורס</span>
+                                    <span class="proglang-tag">עוזר AI מובנה</span>
                                 </div>
                                 <a href="eopl_complete_summary.html" class="proglang-acc-action-btn">
-                                    <span>לסיכום הקורס המקיף</span>
+                                    <span>לסיכום EOPL המלא</span>
                                     <span>←</span>
                                 </a>
                             </div>
                         </div>
                     </div>
+                </div>
 
-                    <!-- פוטר עם העתקת קישור בלבד -->
-                    <div class="proglang-footer">
-                        <div class="proglang-footer-notice">
-                            💬 מכירים חברים שלומדים את הקורס? נשמח שתשתפו אותם בקישור הישיר לאתר.
-                        </div>
-                        <div class="proglang-btn-row">
-                            <button type="button" class="proglang-btn-secondary" id="proglang-welcome-copy-btn">
-                                📋 העתקת קישור לאתר
-                            </button>
-                            <button type="button" class="proglang-btn-primary" id="proglang-welcome-start-btn">
-                                🚀 הבנתי, בואו נתחיל
-                            </button>
-                        </div>
+                <div class="proglang-footer">
+                    <div class="proglang-footer-notice">
+                        💬 מכירים חברים שלומדים את הקורס? נשמח שתשתפו אותם בקישור הישיר לאתר.
+                    </div>
+                    <div class="proglang-btn-row">
+                        <button type="button" class="proglang-btn-secondary" id="proglang-welcome-copy-btn">
+                            📋 העתקת קישור לאתר
+                        </button>
+                        <button type="button" class="proglang-btn-primary" id="proglang-welcome-start-btn">
+                            🚀 הבנתי, בואו נתחיל
+                        </button>
                     </div>
                 </div>
             </div>
@@ -807,130 +818,138 @@ function injectStyles() {
 
         document.body.appendChild(backdrop);
 
-        const closeModal = () => {
-            try { localStorage.setItem(STORAGE_KEYS.WELCOME_SHOWN, 'true'); } catch (e) {}
+        const closeBtnX = document.getElementById('proglang-welcome-close-x');
+        const startBtn = document.getElementById('proglang-welcome-start-btn');
+        const copyBtn = document.getElementById('proglang-welcome-copy-btn');
 
-            backdrop.style.opacity = '0';
-            backdrop.style.transition = 'opacity 0.25s ease';
-            setTimeout(() => backdrop.remove(), 250);
-        };
+        if (closeBtnX) closeBtnX.addEventListener('click', window.closeCourseWelcomeModal);
+        if (startBtn) startBtn.addEventListener('click', window.closeCourseWelcomeModal);
+        if (copyBtn) {
+            copyBtn.addEventListener('click', function () {
+                copyCourseLink(this);
+            });
+        }
 
-        // אירועים
-        document.getElementById('proglang-welcome-close-x').addEventListener('click', closeModal);
-        document.getElementById('proglang-welcome-start-btn').addEventListener('click', closeModal);
-        document.getElementById('proglang-welcome-copy-btn').addEventListener('click', function () {
-            copyCourseLink(this);
-        });
-
-        // סגירה בלחיצה על הרקע החיצוני
         backdrop.addEventListener('click', (e) => {
-            if (e.target === backdrop) closeModal();
+            if (e.target === backdrop) window.closeCourseWelcomeModal();
         });
 
-        // סגירה ב-Escape
-        const handleEsc = (e) => {
-            if (e.key === 'Escape') {
-                closeModal();
-                document.removeEventListener('keydown', handleEsc);
-            }
+        activeWelcomeEscHandler = (e) => {
+            if (e.key === 'Escape') window.closeCourseWelcomeModal();
         };
-        document.addEventListener('keydown', handleEsc);
+        document.addEventListener('keydown', activeWelcomeEscHandler);
     }
 
     function createShareModal() {
         injectStyles();
-
-        const existing = document.getElementById('proglang-share-backdrop');
-        if (existing) existing.remove();
+        removeShareModal();
 
         const backdrop = document.createElement('div');
         backdrop.id = 'proglang-share-backdrop';
-        backdrop.className = 'proglang-backdrop';
+        backdrop.className = 'proglang-backdrop no-invert';
 
         backdrop.innerHTML = `
             <div class="proglang-modal-card share-size" role="dialog" aria-modal="true" aria-labelledby="proglang-share-title">
-                <button class="proglang-close-btn" id="proglang-share-close-x" title="סגור חלון" aria-label="סגור חלון">✕</button>
+                <button type="button" class="proglang-close-btn" id="proglang-share-close-x" aria-label="סגור חלון">✕</button>
 
-                <div class="proglang-header" style="text-align: center;">
-                    <div class="proglang-badge" style="margin: 0 auto 8px auto;">
+                <div class="proglang-header">
+                    <div class="proglang-badge">
                         <span>💙</span>
-                        <span>אוהבים את האתר? עוזרים לחברים!</span>
+                        <span>לומדים ונהנים? עוזרים גם לחברים!</span>
                     </div>
-                    <h2 class="proglang-title" id="proglang-share-title" style="font-size: 20px;">
-                        נהנים מהלימוד בשפות תכנות? שתפו והמליצו! 😊
-                    </h2>
-                    <p class="proglang-subtitle">
-                        מאגר הקורסים והסיכומים שלנו מתעדכן באופן שוטף. אם האתר מסייע לכם בלמידה, או אם אתם מכירים סטודנטים שמחפשים דרך יעילה להבין את החומר ולהתכונן למבחן — נשמח שתשתפו אותם בקישור הישיר לאתר.
-                    </p>
+                    <h2 class="proglang-title" id="proglang-share-title">נהנים מהלימוד בשפות תכנות? שתפו והמליצו! 😊</h2>
+                    <p class="proglang-subtitle">שיתוף קורס שפות תכנות (20905) ומאגר הקורסים החינמי</p>
                 </div>
 
-                <div class="proglang-body" style="padding-top: 14px; padding-bottom: 14px; gap: 14px;">
-                    <!-- כרטיס קישור ישיר להעתקה -->
-                    <div style="background: #ffffff; border: 1.5px solid #bae6fd; border-radius: 16px; padding: 14px 16px;">
-                        <label style="display: block; font-size: 13px; font-weight: 800; color: #0c4a6e; margin-bottom: 8px;">
+                <div class="proglang-body">
+                    <div class="proglang-share-box">
+                        <p class="proglang-share-text">מאגר הקורסים והסיכומים שלנו מתעדכן באופן שוטף לרווחת הסטודנטים. אם האתר עוזר לכם להבין Scheme, מפרשי EOPL, מנגנוני זיכרון ומערכות טיפוסים — נשמח שתשתפו את הקישור הישיר בקבוצות הקורס!</p>
+                    </div>
+
+                    <div style="background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 14px; padding: 12px 14px; margin-bottom: 14px;">
+                        <label for="proglang-share-link-input" style="display: block; font-size: 13px; font-weight: 800; color: #0f172a; margin-bottom: 8px;">
                             📋 קישור ישיר לאתר (נטו קישור):
                         </label>
                         <div style="display: flex; gap: 8px; align-items: center;">
                             <input id="proglang-share-link-input" type="text" readonly value="https://summary-of-programming-languages.pages.dev/"
-                                style="flex: 1; padding: 10px 14px; border: 1.5px solid #7dd3fc; border-radius: 10px; font-size: 13.5px; background: #f0f9ff; color: #0c4a6e; direction: ltr; text-align: left; font-family: monospace; font-weight: 600; outline: none;">
-                            <button type="button" class="proglang-btn-primary" id="proglang-share-copy-btn" style="min-width: unset; padding: 10px 18px; font-size: 13.5px; white-space: nowrap; display: flex; align-items: center; gap: 6px;">
+                                style="flex: 1; padding: 9px 12px; border: 1.5px solid #94a3b8; border-radius: 8px; font-size: 12.5px; background: #f8fafc; color: #0f172a; direction: ltr; text-align: left; font-family: monospace; font-weight: 600; outline: none;">
+                            <button type="button" class="proglang-btn-primary" id="proglang-share-copy-btn" style="padding: 9px 15px; font-size: 13px; white-space: nowrap;">
                                 <span>📋</span>
                                 <span>העתק קישור</span>
                             </button>
                         </div>
                     </div>
 
-                    <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 16px; padding: 14px 16px;">
-                        <div style="font-weight: 800; color: #0f172a; font-size: 14.5px; margin-bottom: 4px; display: flex; items-center; gap: 6px;">
-                            <span>🌐</span> <span>מאגר כל הקורסים הראשי:</span>
+                    <div class="proglang-share-hub-card">
+                        <div style="flex: 1; min-width: 210px;">
+                            <h4 style="margin: 0; font-size: 14px; font-weight: 800; color: #166534;">
+                                🌐 מחפשים קורסים נוספים במדעי המחשב ומתמטיקה?
+                            </h4>
+                            <p style="margin: 4px 0 0 0; font-size: 12.5px; color: #15803d; line-height: 1.45;">
+                                כל 11 הקורסים בפורטל הראשי: מתמטיקה (אינפי 1–2, ליניארית 1–2), שפות תכנות, OOP, מודלים חישוביים, בינה מלאכותית, מערכות הפעלה, רשתות וסייבר!
+                            </p>
                         </div>
-                        <p style="font-size: 12.5px; color: #475569; margin: 0 0 10px 0; line-height: 1.45;">
-                            מחפשים קורסים נוספים במדעי המחשב ובמתמטיקה? היכנסו לפורטל הראשי המרכז את כל האתרים האינטראקטיביים שלנו.
-                        </p>
-                        <a href="https://all-the-courses.pages.dev/" target="_blank" rel="noopener noreferrer" class="proglang-btn-secondary" style="width: 100%; min-width: unset; padding: 10px 16px; font-size: 13.5px; text-decoration: none;">
-                            <span>למעבר למאגר הקורסים הראשי</span>
+                        <a href="https://all-the-courses.pages.dev/" target="_blank" rel="noopener noreferrer" class="proglang-hub-btn">
+                            <span>למאגר הקורסים הראשי</span>
                             <span>←</span>
                         </a>
                     </div>
                 </div>
 
-                <div class="proglang-footer" style="padding-top: 12px; padding-bottom: 14px;">
-                    <button type="button" class="proglang-btn-secondary" id="proglang-share-dismiss-btn" style="width: 100%; min-width: unset; padding: 9px 16px; font-size: 13px; border-color: transparent; background: transparent; color: #64748b;">
-                        <span>המשך בלימוד (סגור חלון)</span>
-                    </button>
+                <div class="proglang-footer">
+                    <div class="proglang-footer-notice">
+                        הכל פתוח וחינמי לחלוטין לטובת כל הסטודנטים באוניברסיטה הפתוחה.
+                    </div>
+                    <div class="proglang-btn-row">
+                        <button type="button" class="proglang-btn-secondary" id="proglang-share-dismiss-btn">
+                            סגור חלון
+                        </button>
+                    </div>
                 </div>
             </div>
         `;
 
         document.body.appendChild(backdrop);
 
-        const closeShare = () => {
-            const now = Date.now();
-            localStorage.setItem(STORAGE_KEYS.LAST_SHARE_POPUP, now.toString());
-            backdrop.style.opacity = '0';
-            backdrop.style.transition = 'opacity 0.25s ease';
-            setTimeout(() => backdrop.remove(), 250);
-        };
+        const closeBtnX = document.getElementById('proglang-share-close-x');
+        const dismissBtn = document.getElementById('proglang-share-dismiss-btn');
+        const copyBtn = document.getElementById('proglang-share-copy-btn');
 
-        document.getElementById('proglang-share-close-x').addEventListener('click', closeShare);
-        document.getElementById('proglang-share-dismiss-btn').addEventListener('click', closeShare);
-        document.getElementById('proglang-share-copy-btn').addEventListener('click', function () {
-            copyCourseLink(this);
-        });
+        if (closeBtnX) closeBtnX.addEventListener('click', window.closeCourseShareModal);
+        if (dismissBtn) dismissBtn.addEventListener('click', window.closeCourseShareModal);
+        if (copyBtn) {
+            copyBtn.addEventListener('click', function () {
+                const input = document.getElementById('proglang-share-link-input');
+                if (input) {
+                    input.select();
+                    if (input.setSelectionRange) input.setSelectionRange(0, 99999);
+                }
+                copyCourseLink(this);
+            });
+        }
 
         backdrop.addEventListener('click', (e) => {
-            if (e.target === backdrop) closeShare();
+            if (e.target === backdrop) window.closeCourseShareModal();
         });
+
+        activeShareEscHandler = (e) => {
+            if (e.key === 'Escape') window.closeCourseShareModal();
+        };
+        document.addEventListener('keydown', activeShareEscHandler);
     }
 
     window.__proglangToggleAcc = function (index) {
         const item = document.getElementById(`proglang-acc-${index}`);
         if (!item) return;
-
         const isOpen = item.classList.contains('open');
-        document.querySelectorAll('.proglang-acc-item').forEach(el => el.classList.remove('open'));
 
-        if (!isOpen) {
+        document.querySelectorAll('.proglang-acc-item').forEach(el => {
+            if (el !== item) el.classList.remove('open');
+        });
+
+        if (isOpen) {
+            item.classList.remove('open');
+        } else {
             item.classList.add('open');
         }
     };
@@ -938,67 +957,86 @@ function injectStyles() {
     window.showCourseWelcomeModal = function () {
         createWelcomeModal();
     };
+
+    window.closeCourseWelcomeModal = function () {
+        try { localStorage.setItem(STORAGE_KEYS.WELCOME_SHOWN, 'true'); } catch (e) {}
+        if (activeWelcomeEscHandler) {
+            document.removeEventListener('keydown', activeWelcomeEscHandler);
+            activeWelcomeEscHandler = null;
+        }
+        const backdrop = document.getElementById('proglang-welcome-backdrop');
+        if (!backdrop) return;
+        backdrop.style.opacity = '0';
+        backdrop.style.transition = 'opacity 0.22s ease';
+        setTimeout(() => {
+            if (backdrop.parentNode) backdrop.remove();
+        }, 220);
+    };
+
     window.showCourseShareModal = function () {
         createShareModal();
     };
 
-    function checkAndTriggerModals() {
-        try {
-            const isMain = isMainPage();
-            const welcomeShown = localStorage.getItem(STORAGE_KEYS.WELCOME_SHOWN) === 'true';
+    window.closeCourseShareModal = function () {
+        try { localStorage.setItem(STORAGE_KEYS.SHARE_LAST_SHOWN, Date.now().toString()); } catch (e) {}
+        if (activeShareEscHandler) {
+            document.removeEventListener('keydown', activeShareEscHandler);
+            activeShareEscHandler = null;
+        }
+        const backdrop = document.getElementById('proglang-share-backdrop');
+        if (!backdrop) return;
+        backdrop.style.opacity = '0';
+        backdrop.style.transition = 'opacity 0.22s ease';
+        setTimeout(() => {
+            if (backdrop.parentNode) backdrop.remove();
+        }, 220);
+    };
 
-            // מניעת הקפצה חוזרת בעמודים פנימיים (פרקים, מבחנים, סיכומים)
-            if (!isMain && welcomeShown) {
-                return;
-            }
+
+    function evaluateTriggers() {
+        try {
+            if (!isMainPage()) return;
+            if (!isStorageAvailable()) return;
 
             const now = Date.now();
-            let firstSeen = localStorage.getItem(STORAGE_KEYS.FIRST_SEEN);
-            if (!firstSeen) {
-                firstSeen = now.toString();
-                try {
-                    localStorage.setItem(STORAGE_KEYS.FIRST_SEEN, firstSeen);
-                } catch (e) {}
-            } else {
-                firstSeen = parseInt(firstSeen, 10);
+            let firstVisitTs = parseInt(localStorage.getItem(STORAGE_KEYS.FIRST_VISIT) || '0', 10);
+            if (!firstVisitTs || isNaN(firstVisitTs)) {
+                firstVisitTs = now;
+                localStorage.setItem(STORAGE_KEYS.FIRST_VISIT, firstVisitTs.toString());
             }
 
-            // תרחיש 1: כניסה ראשונה אי-פעם לאתר (בכל עמוד שהוא)
+            const welcomeShown = localStorage.getItem(STORAGE_KEYS.WELCOME_SHOWN) === 'true';
+
+            // תרחיש 1: כניסה ראשונה אי-פעם לעמוד הראשי של האתר בלבד
             if (!welcomeShown) {
-                try {
-                    localStorage.setItem(STORAGE_KEYS.WELCOME_SHOWN, 'true');
-                } catch (e) {}
+                localStorage.setItem(STORAGE_KEYS.WELCOME_SHOWN, 'true');
                 setTimeout(() => {
                     createWelcomeModal();
                 }, 800);
                 return;
             }
 
-            // תרחיש 2: גולש חוזר (חלון שיתוף 5 ימים) - באופן בלעדי בעמוד הראשי בלבד!
-            if (!isMain) {
-                return;
-            }
+            // תרחיש 2: משתמש חוזר (לאחר 24 שעות ומחזורי כל 5 ימים) - בעמוד הראשי בלבד
+            const timeSinceFirstVisit = now - firstVisitTs;
+            const lastShareTs = parseInt(localStorage.getItem(STORAGE_KEYS.SHARE_LAST_SHOWN) || '0', 10);
 
-            const timeSinceFirstSeen = now - firstSeen;
-            const lastSharePopup = parseInt(localStorage.getItem(STORAGE_KEYS.LAST_SHARE_POPUP) || '0', 10);
-
-            if (timeSinceFirstSeen >= TWENTY_FOUR_HOURS_MS) {
-                const timeSinceLastShare = now - lastSharePopup;
-                if (lastSharePopup === 0 || timeSinceLastShare >= FIVE_DAYS_MS) {
+            if (timeSinceFirstVisit >= ONE_DAY_MS) {
+                const timeSinceLastShare = now - lastShareTs;
+                if (!lastShareTs || isNaN(lastShareTs) || timeSinceLastShare >= FIVE_DAYS_MS) {
+                    localStorage.setItem(STORAGE_KEYS.SHARE_LAST_SHOWN, now.toString());
                     setTimeout(() => {
                         createShareModal();
                     }, 1200);
                 }
             }
         } catch (e) {
-            console.error('Error in checkAndTriggerModals:', e);
+            console.error('[proglangModals] Error evaluating triggers:', e);
         }
     }
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', checkAndTriggerModals);
+        document.addEventListener('DOMContentLoaded', evaluateTriggers);
     } else {
-        checkAndTriggerModals();
+        evaluateTriggers();
     }
-
 })();
