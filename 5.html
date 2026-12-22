@@ -473,7 +473,7 @@
             fitExamsIframe();
         });
     </script>
-<script>(function(){if((location.protocol==='http:'||location.protocol==='https:')&&window.self===window.top){var s=document.createElement('script');s.src='ai_widget.js';document.body.appendChild(s);}})();</script>
+<script>(function(){if(window.self===window.top){var s=document.createElement("script");s.src="ai_widget.js";document.body.appendChild(s);}})();</script>
 <script id="pl-sidebar-collapse-host">
         (function() {
             window.addEventListener('message', function(e) {
@@ -502,11 +502,12 @@
     if (typeof window.showView === 'function') window.showView('exams');
     else if (typeof switchTab === 'function') switchTab('exams');
     var trySet = function(tries){
-      var ifr = document.getElementById('exams-portal-iframe') || document.querySelector('iframe[src*="exams.html"]');
+      var ifr = document.getElementById('exams-v12-iframe') || document.querySelector('iframe[src*="exams.html"], iframe[data-src*="exams.html"]');
       if (ifr) {
         var targetSrc = 'exams.html#exam=' + m[1];
         if (!ifr.getAttribute('src') || !ifr.getAttribute('src').endsWith('#exam=' + m[1])) {
           ifr.setAttribute('src', targetSrc);
+          ifr.style.display = 'block';
         }
         return;
       }

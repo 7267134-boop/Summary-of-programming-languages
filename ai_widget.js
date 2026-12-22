@@ -1220,7 +1220,18 @@
         const activeStep = document.querySelector('.step-container.active');
         const activeTab = document.querySelector('.tab-content.active, .tab-content:not(.hidden), section[id^="tab-"]:not(.hidden)');
 
-        const activeExamArea = document.getElementById('examMainQuestionArea') || document.getElementById('exam-reader-view');
+        let activeExamArea = document.getElementById('examMainQuestionArea') || document.getElementById('exam-reader-view');
+        if (!activeExamArea) {
+            try {
+                const plIfr = document.getElementById('exams-v12-iframe');
+                const plDoc = plIfr && plIfr.offsetParent !== null ? plIfr.contentDocument : null;
+                if (plDoc) {
+                    const simIfr = plDoc.querySelector('iframe');
+                    const simDoc = simIfr && simIfr.offsetParent !== null ? simIfr.contentDocument : null;
+                    activeExamArea = (simDoc && simDoc.body) || plDoc.getElementById('exam-reader-view') || plDoc.body;
+                }
+            } catch (_e) {}
+        }
         if (activeExamArea && activeExamArea.offsetParent !== null && activeExamArea.innerText.trim().length > 40) {
             const exTitleEl = document.querySelector('#examsWorkspace h2, #examPureModeBar, #exam-reader-title, .exam-title, h1');
             const exTitle = exTitleEl ? (exTitleEl.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 160) : '';
